@@ -1,0 +1,8 @@
+<Solution>
+  <Folder Name="/scenarios/">
+    <Project Path="scenarios/Scenarios/Scenarios.csproj" />
+  </Folder>
+  <Folder Name="/src/">
+    <Project Path="src/AgentShop/AgentShop.csproj" />
+  </Folder>
+</Solution>
