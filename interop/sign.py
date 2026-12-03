@@ -40,7 +40,7 @@ signer.sign(
     tag="web-bot-auth",
     created=now,
     expires=now + datetime.timedelta(minutes=5),
-    covered_component_ids=("@authority", '"signature-agent";key="agent1"'),
+    covered_component_ids=("@authority", "@method", "@path", '"signature-agent";key="agent1"'),
 )
 
 print(json.dumps({

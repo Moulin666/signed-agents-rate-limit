@@ -16,14 +16,18 @@ public sealed class AgentSigner(string agentUrl)
     public void Sign(HttpRequestMessage request, DateTimeOffset created, TimeSpan lifetime, string? authorityOverride = null)
     {
         var authority = authorityOverride ?? request.RequestUri!.Authority.ToLowerInvariant();
+        var method = request.Method.Method.ToUpperInvariant();
+        var path = request.RequestUri!.AbsolutePath;
         var agentValue = $"\"{AgentUrl}\"";
         var signatureParams =
-            "(\"@authority\" \"signature-agent\";key=\"agent1\")" +
+            "(\"@authority\" \"@method\" \"@path\" \"signature-agent\";key=\"agent1\")" +
             $";created={created.ToUnixTimeSeconds()};expires={(created + lifetime).ToUnixTimeSeconds()}" +
             $";keyid=\"{KeyId}\";alg=\"ecdsa-p256-sha256\";tag=\"web-bot-auth\"";
 
         var signatureBase =
             $"\"@authority\": {authority}\n" +
+            $"\"@method\": {method}\n" +
+            $"\"@path\": {path}\n" +
             $"\"signature-agent\";key=\"agent1\": {agentValue}\n" +
             $"\"@signature-params\": {signatureParams}";
 

@@ -38,13 +38,10 @@ public sealed class WebBotAuthVerifier(AgentKeyDirectory directory, TimeProvider
             .ToList();
         if (candidates.Count == 0) return VerificationResult.Fail("no web-bot-auth signature");
 
-        VerificationResult last = VerificationResult.Fail("no web-bot-auth signature");
-        foreach (var c in candidates)
-        {
-            last = VerifyOne(request, c.Label, c.Raw, c.Parsed!.Value.Components, c.Parsed.Value.Parameters, sigHeader, agentHeader);
-            if (last.Agent is not null) return last;
-        }
-        return last;
+        // One signature per request: many junk signatures would mean many ECDSA verifies before any limit.
+        if (candidates.Count > 1) return VerificationResult.Fail("multiple web-bot-auth signatures");
+        var c = candidates[0];
+        return VerifyOne(request, c.Label, c.Raw, c.Parsed!.Value.Components, c.Parsed.Value.Parameters, sigHeader, agentHeader);
     }
 
     private VerificationResult VerifyOne(HttpRequest request, string label, string signatureParams,
@@ -108,7 +105,8 @@ public sealed class WebBotAuthVerifier(AgentKeyDirectory directory, TimeProvider
         catch (FormatException) { return VerificationResult.Fail("bad base64"); }
 
         // ecdsa-p256-sha256 in RFC 9421 is r||s (IEEE P1363), which is the .NET default.
-        var ok = key.VerifyData(Encoding.ASCII.GetBytes(signatureBase.ToString()), signature, HashAlgorithmName.SHA256);
+        using var ecdsa = ECDsa.Create(key.Value);
+        var ok = ecdsa.VerifyData(Encoding.ASCII.GetBytes(signatureBase.ToString()), signature, HashAlgorithmName.SHA256);
         return ok ? new VerificationResult(new VerifiedAgent(agentUrl, keyId), null) : VerificationResult.Fail("bad signature");
     }
 }

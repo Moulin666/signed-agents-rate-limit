@@ -6,25 +6,25 @@ using System.Text.Json;
 namespace AgentShop.WebBotAuth;
 
 /// <summary>
-/// Public keys of the agents we know, by Signature-Agent URL and keyid.
+/// Allowlist of agents we trust, with their public keys by Signature-Agent URL and keyid.
 /// In production this is filled by fetching
 /// https://{agent}/.well-known/http-message-signatures-directory (a JWKS, HTTPS only, no redirects)
-/// and caching it. Here it is in memory so the demo runs offline.
+/// and caching it, but only for agents on your own allowlist. Here it is in memory so the demo runs offline.
 /// </summary>
 public sealed class AgentKeyDirectory
 {
-    private readonly ConcurrentDictionary<(string AgentUrl, string KeyId), ECDsa> _keys = new();
+    // Key parameters, not ECDsa instances: AsymmetricAlgorithm objects aren't documented as thread-safe.
+    private readonly ConcurrentDictionary<(string AgentUrl, string KeyId), ECParameters> _keys = new();
 
     /// <summary>Adds an EC P-256 public key and returns its keyid (RFC 7638 JWK thumbprint).</summary>
     public string AddKey(string agentUrl, ECParameters publicKey)
     {
         var keyId = JwkThumbprint(publicKey);
-        var ecdsa = ECDsa.Create(new ECParameters { Curve = ECCurve.NamedCurves.nistP256, Q = publicKey.Q });
-        _keys[(agentUrl, keyId)] = ecdsa;
+        _keys[(agentUrl, keyId)] = new ECParameters { Curve = ECCurve.NamedCurves.nistP256, Q = publicKey.Q };
         return keyId;
     }
 
-    public ECDsa? Find(string agentUrl, string keyId) =>
+    public ECParameters? Find(string agentUrl, string keyId) =>
         _keys.TryGetValue((agentUrl, keyId), out var key) ? key : null;
 
     /// <summary>RFC 7638 thumbprint of an EC key: SHA-256 over {"crv","kty","x","y"} in that order, base64url.</summary>

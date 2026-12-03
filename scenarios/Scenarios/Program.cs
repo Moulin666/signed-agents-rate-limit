@@ -42,15 +42,15 @@ await Run("Same, without the total limit per agent key", RateLimitMode.PerAgent,
     }, totalLimit: null);
 
 await Run("Signed with an unknown key, 20 shoppers", RateLimitMode.PerAgent, expectOk: 5,
-    (_, url) => Shoppers(20, i => Signed(new AgentSigner(AgentUrl), url, $"shopper-{i}")));
+    (_, url) => Shoppers(20, i => Signed(new AgentSigner(AgentUrl), url, $"shopper-{i}")), expectCheck: "unknown agent key");
 
 await Run("Expired signature, 20 shoppers", RateLimitMode.PerAgent, expectOk: 5,
-    (signer, url) => Shoppers(20, i => Signed(signer, url, $"shopper-{i}", created: DateTimeOffset.UtcNow.AddHours(-2))));
+    (signer, url) => Shoppers(20, i => Signed(signer, url, $"shopper-{i}", created: DateTimeOffset.UtcNow.AddHours(-2))), expectCheck: "expired");
 
 await Run("Signed for another host, 20 shoppers", RateLimitMode.PerAgent, expectOk: 5,
-    (signer, url) => Shoppers(20, i => Signed(signer, url, $"shopper-{i}", authority: "shop.example")));
+    (signer, url) => Shoppers(20, i => Signed(signer, url, $"shopper-{i}", authority: "shop.example")), expectCheck: "bad signature");
 
-await Run("Out-of-range created value", RateLimitMode.PerAgent, expectOk: 1,
+await Run("Out-of-range created: no 500, per-IP fallback", RateLimitMode.PerAgent, expectOk: 1,
     (signer, url) =>
     {
         var r = new HttpRequestMessage(HttpMethod.Post, $"{url}/checkout");
@@ -58,7 +58,7 @@ await Run("Out-of-range created value", RateLimitMode.PerAgent, expectOk: 1,
         r.Headers.TryAddWithoutValidation("Signature-Input", $"sig1=(\"@authority\" \"signature-agent\";key=\"agent1\");created=99999999999999;expires=99999999999999;keyid=\"{signer.KeyId}\";tag=\"web-bot-auth\"");
         r.Headers.TryAddWithoutValidation("Signature", "sig1=:AAAA:");
         return new[] { r };
-    });
+    }, expectCheck: "bad created or expires");
 
 await RunPythonInterop();
 
@@ -87,23 +87,30 @@ static HttpRequestMessage CopyWithSession(HttpRequestMessage template, string ur
     return copy;
 }
 
-async Task Run(string name, RateLimitMode mode, int expectOk, Func<AgentSigner, string, IEnumerable<HttpRequestMessage>> requests, int? totalLimit = 30)
+async Task Run(string name, RateLimitMode mode, int expectOk, Func<AgentSigner, string, IEnumerable<HttpRequestMessage>> requests, int? totalLimit = 30, string expectCheck = "verified")
 {
     var (app, url, signer) = await StartShop(mode, totalLimit);
     using var client = new HttpClient();
-    int ok = 0, limited = 0;
+    int ok = 0, limited = 0, total = 0, noRetryAfter = 0;
     var checks = new Dictionary<string, int>();
     foreach (var request in requests(signer, url))
     {
         using var response = await client.SendAsync(request);
+        total++;
         if (response.StatusCode == HttpStatusCode.OK) ok++;
-        else if (response.StatusCode == HttpStatusCode.TooManyRequests) limited++;
+        else if (response.StatusCode == HttpStatusCode.TooManyRequests)
+        {
+            limited++;
+            if (response.Headers.RetryAfter is null) noRetryAfter++;
+        }
         var check = response.Headers.TryGetValues("X-Agent-Check", out var v) ? v.First() : "?";
         checks[check] = checks.GetValueOrDefault(check) + 1;
     }
     await app.StopAsync();
 
-    var pass = ok == expectOk;
+    // Pass only if the 200 count matches, only 200/429 came back, every 429 has Retry-After,
+    // and every request got the expected signature result.
+    var pass = ok == expectOk && ok + limited == total && checks.Count == 1 && checks.ContainsKey(expectCheck) && noRetryAfter == 0;
     if (!pass) failures++;
     var why = string.Join(", ", checks.Keys);
     Console.WriteLine($"{(pass ? "PASS" : "FAIL")}  {name,-48} {mode,-9} {ok,3} ok  {limited,3} x 429   signature: {why}");

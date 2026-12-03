@@ -39,6 +39,12 @@ public static class AgentShopApp
         builder.Services.AddRateLimiter(options =>
         {
             options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+            options.OnRejected = (context, _) =>
+            {
+                if (context.Lease.TryGetMetadata(MetadataName.RetryAfter, out var retryAfter))
+                    context.HttpContext.Response.Headers.RetryAfter = ((int)Math.Ceiling(retryAfter.TotalSeconds)).ToString();
+                return ValueTask.CompletedTask;
+            };
             options.GlobalLimiter = shop.Mode == RateLimitMode.PerIp
                 ? PerIpLimiter(shop)
                 : shop.PerAgentTotalLimit is int total
@@ -54,6 +60,7 @@ public static class AgentShopApp
         {
             var result = context.RequestServices.GetRequiredService<WebBotAuthVerifier>().Verify(context.Request);
             if (result.Agent is not null) context.Items[AgentItemKey] = result.Agent;
+            // Demo only: in production log the reason and don't send it to the client.
             context.Response.Headers["X-Agent-Check"] = result.Agent is not null ? "verified" : result.Error;
             await next();
         });
